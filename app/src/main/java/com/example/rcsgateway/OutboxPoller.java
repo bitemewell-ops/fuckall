@@ -29,8 +29,16 @@ import java.nio.charset.StandardCharsets;
  */
 public class OutboxPoller implements Runnable {
 
+    /** Default SpamSpanMinutes: the average wait between two sent texts. */
+    public static final float DEFAULT_SPAM_SPAN_MINUTES = 3f;
+    /** Each wait is SpamSpanMinutes randomized by +/- 33%, so texts never leave at a fixed rhythm. */
+    private static final double SPREAD = 0.33;
+
     private final Context app;
     private volatile boolean running = true;
+    private final java.util.Random random = new java.util.Random();
+    /** Earliest time (System.currentTimeMillis) the next text may be sent. */
+    private long nextSendAt = 0L;
 
     public OutboxPoller(Context ctx) {
         this.app = ctx.getApplicationContext();
@@ -50,8 +58,9 @@ public class OutboxPoller implements Runnable {
                 String token = p.getString("token", "");
                 int secs = p.getInt("poll_secs", 10);
                 intervalMs = Math.max(3, secs) * 1000L;
-                if (!url.isEmpty()) {
-                    pollOnce(url, token);
+                float span = p.getFloat("spam_span_minutes", DEFAULT_SPAM_SPAN_MINUTES);
+                if (!url.isEmpty() && System.currentTimeMillis() >= nextSendAt) {
+                    pollOnce(url, token, span);
                 }
             } catch (Exception e) {
                 Forwarder.log(app, "OUTBOX error: " + e.getMessage());
@@ -64,7 +73,8 @@ public class OutboxPoller implements Runnable {
         }
     }
 
-    private void pollOnce(String url, String token) throws Exception {
+    /** Sends at most one queued text, then waits SpamSpanMinutes +/- 33% before the next; the rest stay queued at the gate. */
+    private void pollOnce(String url, String token, float spanMinutes) throws Exception {
         String body = httpGet(url, token);
         if (body == null || body.trim().isEmpty()) return;
 
@@ -86,8 +96,13 @@ public class OutboxPoller implements Runnable {
             if (to.isEmpty() || text.isEmpty()) continue;
 
             boolean ok = SmsSender.send(app, to, text);
-            Forwarder.log(app, (ok ? "SMS sent -> " : "SMS send FAIL -> ") + to);
             ackResult(url, id, ok ? "sent" : "failed", token);
+            double factor = 1 + SPREAD * (2 * random.nextDouble() - 1);
+            long waitMs = (long) (Math.max(0f, spanMinutes) * 60_000L * factor);
+            nextSendAt = System.currentTimeMillis() + waitMs;
+            Forwarder.log(app, (ok ? "SMS sent -> " : "SMS send FAIL -> ") + to
+                    + String.format(java.util.Locale.ROOT, "; next text in %.1f min", waitMs / 60_000.0));
+            return;
         }
     }
 

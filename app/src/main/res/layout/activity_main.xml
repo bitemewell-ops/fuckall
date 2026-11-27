@@ -32,6 +32,19 @@
         android:hint="Auth token (sent as X-Gate-Token header; blank = none)"
         android:inputType="text" />
 
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="SpamSpanMinutes: minutes between two texts, randomized +/- 33% (default 3)" />
+
+    <EditText
+        android:id="@+id/et_spam_span"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="SpamSpanMinutes (default 3)"
+        android:inputType="numberDecimal" />
+
     <Button
         android:id="@+id/btn_save_config"
         android:layout_width="match_parent"

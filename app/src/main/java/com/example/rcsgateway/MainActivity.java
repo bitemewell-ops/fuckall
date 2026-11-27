@@ -25,7 +25,7 @@ public class MainActivity extends AppCompatActivity {
 
     private TextView tvPermissionStatus, tvLogs;
     private ScrollView scrollLogs;
-    private EditText etOutboxUrl, etToken;
+    private EditText etOutboxUrl, etToken, etSpamSpan;
     private SharedPreferences prefs;
 
     private final BroadcastReceiver logReceiver = new BroadcastReceiver() {
@@ -48,22 +48,30 @@ public class MainActivity extends AppCompatActivity {
         scrollLogs = findViewById(R.id.scroll_logs);
         etOutboxUrl = findViewById(R.id.et_outbox_url);
         etToken = findViewById(R.id.et_token);
+        etSpamSpan = findViewById(R.id.et_spam_span);
         Button btnSave = findViewById(R.id.btn_save_config);
 
         etOutboxUrl.setText(prefs.getString("outbox_url", ""));
         etToken.setText(prefs.getString("token", ""));
+        etSpamSpan.setText(String.valueOf(prefs.getFloat("spam_span_minutes", OutboxPoller.DEFAULT_SPAM_SPAN_MINUTES)));
 
         requestSendPermission();
         requestNotificationsPermission();
         GatewayService.start(this);
 
         btnSave.setOnClickListener(v -> {
+            float span;
+            try { span = Float.parseFloat(etSpamSpan.getText().toString().trim().replace(',', '.')); }
+            catch (NumberFormatException e) { span = OutboxPoller.DEFAULT_SPAM_SPAN_MINUTES; }
+            if (span < 0f) span = OutboxPoller.DEFAULT_SPAM_SPAN_MINUTES;
+            etSpamSpan.setText(String.valueOf(span));
             prefs.edit()
+                    .putFloat("spam_span_minutes", span)
                     .putString("outbox_url", etOutboxUrl.getText().toString().trim())
                     .putString("token", etToken.getText().toString().trim())
                     .apply();
             Toast.makeText(this, "Config saved", Toast.LENGTH_SHORT).show();
-            appendLog("Config saved.");
+            appendLog("Config saved. SpamSpanMinutes = " + span + " (each wait +/- 33%)");
         });
     }
 
