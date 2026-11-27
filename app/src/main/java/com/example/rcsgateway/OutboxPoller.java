@@ -95,26 +95,38 @@ public class OutboxPoller implements Runnable {
             String text = m.optString("body", "");
             if (to.isEmpty() || text.isEmpty()) continue;
 
-            boolean ok = SmsSender.send(app, to, text);
-            ackResult(url, id, ok ? "sent" : "failed", token);
+            // "sending" first: the text leaves the gate's queue before it is handed to Android, so it is never sent twice.
+            // Android's real result (sent / failed / delivered) comes later through SmsResultReceiver.
+            if (!ack(app, id, "sending", null)) {
+                Forwarder.log(app, "OUTBOX could not mark " + to + " as sending; trying again on the next poll");
+                return;
+            }
+            boolean ok = SmsSender.send(app, id, to, text);
+            if (!ok) ack(app, id, "failed", "Android refused the send request");
             double factor = 1 + SPREAD * (2 * random.nextDouble() - 1);
             long waitMs = (long) (Math.max(0f, spanMinutes) * 60_000L * factor);
             nextSendAt = System.currentTimeMillis() + waitMs;
-            Forwarder.log(app, (ok ? "SMS sent -> " : "SMS send FAIL -> ") + to
+            Forwarder.log(app, (ok ? "SMS handed to Android -> " : "SMS send FAIL -> ") + to
                     + String.format(java.util.Locale.ROOT, "; next text in %.1f min", waitMs / 60_000.0));
             return;
         }
     }
 
-    private void ackResult(String url, String id, String status, String token) {
-        if (id == null || id.isEmpty()) return;
+    /** Reports a text's state to the gate: sending, sent, failed (with Android's reason), delivered, undelivered. */
+    static boolean ack(Context app, String id, String status, String error) {
+        if (id == null || id.isEmpty()) return false;
+        SharedPreferences p = app.getSharedPreferences("RcsGatewayPrefs", Context.MODE_PRIVATE);
+        String url = p.getString("outbox_url", "");
+        if (url.isEmpty()) return false;
         try {
             JSONObject o = new JSONObject();
             o.put("id", id);
             o.put("status", status);
-            httpPost(url, o.toString(), token);
+            if (error != null) o.put("error", error);
+            return httpPost(url, o.toString(), p.getString("token", "")) / 100 == 2;
         } catch (Exception e) {
-            Forwarder.log(app, "OUTBOX ack error: " + e.getMessage());
+            android.util.Log.w("RcsGateway", "OUTBOX ack error: " + e.getMessage());
+            return false;
         }
     }
 
@@ -140,7 +152,7 @@ public class OutboxPoller implements Runnable {
         }
     }
 
-    private void httpPost(String url, String json, String token) throws Exception {
+    static int httpPost(String url, String json, String token) throws Exception {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
@@ -153,7 +165,7 @@ public class OutboxPoller implements Runnable {
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(json.getBytes(StandardCharsets.UTF_8));
             }
-            conn.getResponseCode();
+            return conn.getResponseCode();
         } finally {
             if (conn != null) conn.disconnect();
         }

@@ -35,6 +35,10 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".SmsResultReceiver"
+            android:exported="false" />
+
         <service
             android:name=".GatewayService"
             android:exported="false"
